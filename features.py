@@ -1,5 +1,5 @@
 """
-features.py — λειτουργίες συστήματος για το Dynamic Island (χωρίς Qt).
+features.py — λειτουργίες συστήματος για το Nesos (χωρίς Qt).
 Ένταση, φωτεινότητα, μικρόφωνο/κάμερα, μπαταρία Bluetooth, λήψεις, συναγερμοί, παγκόσμιο ρολόι,
 αυτόματη εκκίνηση, σύνοψη mail. Κάθε συνάρτηση αποτυγχάνει «σιωπηλά» (επιστρέφει None) όταν η λειτουργία
 δεν υποστηρίζεται στο σύστημά σου.
@@ -372,8 +372,10 @@ def uv_label(uv):
 
 
 # ======================== ΑΥΤΟΜΑΤΗ ΕΚΚΙΝΗΣΗ ========================
-APP_NAME = "DynamicIsland"
-PLIST = Path.home() / "Library/LaunchAgents/com.dynamicisland.app.plist"
+APP_NAME = "Nesos"
+OLD_APP_NAME = "DynamicIsland"                      # παλιό όνομα — καθαρίζεται αυτόματα
+PLIST = Path.home() / "Library/LaunchAgents/com.nesos.app.plist"
+OLD_PLIST = Path.home() / "Library/LaunchAgents/com.dynamicisland.app.plist"
 
 
 def _launch_cmd():
@@ -391,10 +393,15 @@ def autostart_enabled():
         if OS == "Windows":
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
-                winreg.QueryValueEx(k, APP_NAME)
-                return True
+                for nm in (APP_NAME, OLD_APP_NAME):
+                    try:
+                        winreg.QueryValueEx(k, nm)
+                        return True
+                    except OSError:
+                        pass
+                return False
         if OS == "Darwin":
-            return PLIST.exists()
+            return PLIST.exists() or OLD_PLIST.exists()
     except OSError:
         pass
     return False
@@ -408,6 +415,10 @@ def set_autostart(on):
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
                                 0, winreg.KEY_SET_VALUE) as k:
+                try:
+                    winreg.DeleteValue(k, OLD_APP_NAME)
+                except OSError:
+                    pass
                 if on:
                     winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, f'"{exe}" "{script}"')
                 else:
@@ -418,17 +429,21 @@ def set_autostart(on):
             return True, "Ενεργό" if on else "Απενεργοποιήθηκε"
         if OS == "Darwin":
             if on:
+                if OLD_PLIST.exists():
+                    OLD_PLIST.unlink()
                 PLIST.parent.mkdir(parents=True, exist_ok=True)
                 PLIST.write_text(
                     '<?xml version="1.0" encoding="UTF-8"?>\n'
                     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                     '<plist version="1.0"><dict>\n'
-                    '<key>Label</key><string>com.dynamicisland.app</string>\n'
+                    '<key>Label</key><string>com.nesos.app</string>\n'
                     f'<key>ProgramArguments</key><array><string>{html.escape(exe)}</string><string>{html.escape(script)}</string></array>\n'
                     '<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><false/>\n'
                     '</dict></plist>\n', encoding="utf-8")
-            elif PLIST.exists():
-                PLIST.unlink()
+            else:
+                for pl in (PLIST, OLD_PLIST):
+                    if pl.exists():
+                        pl.unlink()
             return True, "Ενεργό" if on else "Απενεργοποιήθηκε"
     except Exception as e:
         return False, str(e)

@@ -1,5 +1,5 @@
 """
-store.py — τοπικές ρυθμίσεις του Dynamic Island (χωρίς κλειδιά API).
+store.py — τοπικές ρυθμίσεις του Nesos (χωρίς κλειδιά API).
 
 Αποθηκεύονται στο ~/.dynamic_island.json:
   modules : {id: True/False}     ποιες ενότητες χρησιμοποιείς

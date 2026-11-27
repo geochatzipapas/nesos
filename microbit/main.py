@@ -1,4 +1,4 @@
-# Dynamic Island <-> micro:bit  (MicroPython, micro:bit v1 και v2)
+# Nesos <-> micro:bit  (MicroPython, micro:bit v1 και v2)
 # Φόρτωσέ το στο micro:bit από https://python.microbit.org  (Open -> main.py -> Send to micro:bit)
 #
 # Το micro:bit ΣΤΕΛΝΕΙ προς τον υπολογιστή (γραμμές κειμένου):

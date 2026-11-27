@@ -21,7 +21,7 @@ ENV_HOME = Path.home() / ".dynamic_island.env"
 ENV_FILE = ENV_HOME if (ENV_HOME.exists() and not ENV_LOCAL.exists()) else ENV_LOCAL
 TOKEN_FILE = Path.home() / ".dynamic_island_tokens.json"
 
-ENV_TEMPLATE = """# Ρυθμίσεις Dynamic Island — αυτό είναι το αρχείο dynamic_island.env (ΟΧΙ κώδικας Python).
+ENV_TEMPLATE = """# Ρυθμίσεις Nesos — αυτό είναι το αρχείο dynamic_island.env (ΟΧΙ κώδικας Python).
 # Γραμμές της μορφής ΚΛΕΙΔΙ=τιμή, χωρίς εισαγωγικά.
 # Μετά την αποθήκευση κάνε επανεκκίνηση το πρόγραμμα.
 
@@ -94,7 +94,7 @@ def load_env():
                     loaded.append(k.strip())
         except Exception as e:
             print(f"env error ({path.name}):", e)
-    print("env:", ", ".join(p.name for p in found), "→ κλειδιά:", ", ".join(loaded) or "(κανένα)")
+    print(f"env: φορτώθηκε {', '.join(p.name for p in found)} ({len(loaded)} ρυθμίσεις)")
 
 
 load_env()
@@ -127,7 +127,7 @@ def http_json(method, url, headers=None, params=None, json_body=None, form=None,
         hdrs["Content-Type"] = "application/x-www-form-urlencoded"
     elif method in ("PUT", "POST", "DELETE"):
         data = b""                       # ώστε να σταλεί Content-Length: 0
-    hdrs.setdefault("User-Agent", "Mozilla/5.0 (DynamicIsland/1.0)")
+    hdrs.setdefault("User-Agent", "Mozilla/5.0 (Nesos/1.0)")
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -710,7 +710,7 @@ def _espn(feed, now):
 def http_text(url, params=None, timeout=20):
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (DynamicIsland/1.0)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Nesos/1.0)"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read().decode("utf-8", "ignore")

@@ -1,5 +1,5 @@
 """
-microbit_link.py — σύνδεση του Dynamic Island με micro:bit μέσω USB (σειριακή θύρα, πακέτο pyserial).
+microbit_link.py — σύνδεση του Nesos με micro:bit μέσω USB (σειριακή θύρα, πακέτο pyserial).
 Το πρόγραμμα του micro:bit είναι το microbit/main.py. Η σύνδεση βρίσκεται αυτόματα και ξαναγίνεται αν βγάλεις το καλώδιο.
 """
 import re, time, threading, unicodedata

@@ -1,5 +1,5 @@
 """
-Dynamic Island για Windows & macOS (PySide6)
+Nesos για Windows & macOS (PySide6)
 
 Αρθρωτό (modular): από τις Ρυθμίσεις → «🧩 Ενότητες» διαλέγεις τι θα χρησιμοποιείς· ό,τι κλείνεις δεν τρέχει.
 - Σελίδες (τροχός ποντικιού ή τελίτσες): Αρχική, Καιρός (+ανατολή/δύση, UV, αέρας), Ημερολόγιο, Σκορ (ομάδες ανά διοργάνωση),
@@ -1098,9 +1098,8 @@ def privacy_loop():
             return                                   # δεν υποστηρίζεται (macOS)
         bus.privacy.emit(cur)
         for key, icon, name in (("mic", "🎙️", "Μικρόφωνο"), ("cam", "📷", "Κάμερα")):
-            new = [a for a in cur[key] if a not in prev[key]]
-            if new:
-                bus.notify.emit(icon, f"{name} σε χρήση", ", ".join(new[:3]), 3500)
+            if cur[key] and not prev[key]:                  # μόνο ότι χρησιμοποιείται — χωρίς όνομα εφαρμογής
+                bus.notify.emit(icon, f"{name} σε χρήση", "", 3000)
         prev = cur
         time.sleep(2)
 
@@ -1131,6 +1130,59 @@ def _win_wifi():
     text = out.decode(f"cp{ctypes.windll.kernel32.GetOEMCP()}", "ignore")
     m = re.search(r"^\s*SSID\s*:\s*(.+?)\s*$", text, re.M)
     return m.group(1) if m else None
+
+
+_VIRTUAL_IF = re.compile(r"vethernet|virtual|vmware|vbox|hyper-v|loopback|bluetooth|tap|tun|vpn|wsl|docker|"
+                         r"npcap|pseudo|isatap|teredo|utun|awdl|llw|bridge|vmnet", re.I)
+
+
+def _has_ipv4(addrs):
+    import socket
+    for a in addrs:
+        if a.family == socket.AF_INET and a.address and not a.address.startswith(("169.254.", "127.", "0.")):
+            return True
+    return False
+
+
+def _eth_connected():
+    """Όνομα ενσύρματης σύνδεσης (Ethernet) αν υπάρχει ενεργή με έγκυρη IP, αλλιώς None."""
+    try:
+        stats, addrs = psutil.net_if_stats(), psutil.net_if_addrs()
+    except Exception:
+        return None
+    wired = None
+    if OS == "Darwin":
+        try:
+            out = subprocess.run(["networksetup", "-listallhardwareports"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            wired = set()
+            for port, dev in re.findall(r"Hardware Port: (.+)\nDevice: (\w+)", out):
+                if not re.search(r"Wi-Fi|AirPort|Bluetooth|Bridge|iPhone|iPad|VPN", port, re.I):
+                    wired.add(dev)
+        except Exception:
+            wired = None
+    for name, st in stats.items():
+        if not st.isup or _VIRTUAL_IF.search(name):
+            continue
+        if wired is not None:
+            if name not in wired:
+                continue
+        elif not re.search(r"ethernet|\blan\b|local area|^eth\d|^en\d|ενσ|σύνδεση τοπικού", name, re.I):
+            continue
+        if re.search(r"wi-?fi|wireless|wlan|ασύρματ", name, re.I):
+            continue
+        if _has_ipv4(addrs.get(name, [])):
+            return name
+    return None
+
+
+def _net_status():
+    """'eth:<όνομα>' (προτεραιότητα στο καλώδιο), 'wifi:<SSID>' ή '' όταν δεν υπάρχει δίκτυο."""
+    eth = _eth_connected()
+    if eth:
+        return "eth:" + eth
+    w = _win_wifi() if OS == "Windows" else _mac_wifi()
+    return ("wifi:" + w) if w else ""
 
 
 _mac_wifi_dev = None
@@ -1171,8 +1223,23 @@ async def _win_bt():
     from winsdk.windows.devices.enumeration import DeviceInformation
     from winsdk.windows.devices.bluetooth import (
         BluetoothDevice, BluetoothLEDevice, BluetoothConnectionStatus)
-    # στο winsdk η μέθοδος λέγεται find_all_async (με φίλτρο)· κρατάμε και την παλιά ονομασία ως εφεδρική
-    find = getattr(DeviceInformation, "find_all_async_aqs_filter", None) or DeviceInformation.find_all_async
+
+    async def find(sel):
+        # Η ονομασία της μεθόδου αλλάζει ανά έκδοση winsdk. Η απλή find_all_async δέχεται ΑΚΕΡΑΙΟ (DeviceClass),
+        # όχι κείμενο — γι' αυτό δοκιμάζουμε μόνο τις μεθόδους που δέχονται φίλτρο (string).
+        last = None
+        for name, args in (("find_all_async_aqs_filter", (sel,)),
+                           ("find_all_async_aqs_filter_and_additional_properties", (sel, [])),
+                           ("find_all_async_with_filter", (sel,))):
+            fn = getattr(DeviceInformation, name, None)
+            if not fn:
+                continue
+            try:
+                return await fn(*args)
+            except TypeError as e:
+                last = e
+        raise RuntimeError(f"δεν υπάρχει συμβατή μέθοδος αναζήτησης στο winsdk ({last})")
+
     names = set()
     for cls in (BluetoothDevice, BluetoothLEDevice):
         sel = cls.get_device_selector_from_connection_status(BluetoothConnectionStatus.CONNECTED)
@@ -1180,6 +1247,19 @@ async def _win_bt():
             if d.name:
                 names.add(d.name)
     return names
+
+
+def _win_bt_ps():
+    """Εφεδρική μέθοδος (PowerShell): συνδεδεμένες συσκευές Bluetooth, όταν το winsdk δεν δουλεύει."""
+    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+          "Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue | "
+          "Where-Object { $_.FriendlyName -and ($_.InstanceId -like 'BTHENUM\\DEV_*' -or $_.InstanceId -like 'BTHLE\\DEV_*') } | "
+          "ForEach-Object { $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId "
+          "-KeyName '{83DA6326-97A6-4088-9453-A1923F573B29} 15' -ErrorAction SilentlyContinue; "
+          "if ($p -and $p.Data -eq $true) { $_.FriendlyName } }")
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                         timeout=25, creationflags=0x08000000).stdout.decode("utf-8", "ignore")
+    return {l.strip() for l in out.splitlines() if l.strip()}
 
 
 def _mac_profiler():
@@ -1212,6 +1292,7 @@ def _mac_profiler():
 
 def devices_loop():
     global _bt_warned
+    _bt_use_ps = False
     prev_usb = prev_bt = None
     prev_wifi, wifi_init = None, False
     n, bat_next = 0, 0.0
@@ -1225,13 +1306,16 @@ def devices_loop():
             device_event.clear()
         n += 1
         try:   # --- Wi-Fi
-            wifi = _win_wifi() if OS == "Windows" else _mac_wifi()
-            bus.wifi.emit(wifi or "")
+            wifi = _net_status()
+            bus.wifi.emit(wifi)
             if wifi_init and wifi != prev_wifi:
-                if wifi:
-                    bus.notify.emit("📶", "Wi-Fi", f"Συνδέθηκε: {wifi}", 3000)
+                kind, _, nm = wifi.partition(":")
+                if kind == "eth":
+                    bus.notify.emit("🔌", "Ethernet", "Συνδέθηκε καλώδιο δικτύου", 3000)
+                elif kind == "wifi":
+                    bus.notify.emit("📶", "Wi-Fi", f"Συνδέθηκε: {nm}", 3000)
                 else:
-                    bus.notify.emit("📵", "Wi-Fi", "Αποσυνδέθηκε", 3000)
+                    bus.notify.emit("📵", "Δίκτυο", "Χωρίς σύνδεση", 3000)
             prev_wifi, wifi_init = wifi, True
         except Exception as e:
             print("wifi error:", e)
@@ -1240,11 +1324,18 @@ def devices_loop():
         try:   # --- USB / Bluetooth
             if OS == "Windows":
                 try:
+                    if _bt_use_ps:
+                        raise RuntimeError("ps")
                     bt = asyncio.run(_win_bt())
-                except Exception as e:
-                    if not _bt_warned and not isinstance(e, ImportError):
-                        print("bluetooth error:", e)
-                        _bt_warned = True
+                except Exception:
+                    _bt_use_ps = True                      # το winsdk δεν δουλεύει εδώ → σιωπηλά PowerShell από εδώ και πέρα
+                    try:
+                        bt = _win_bt_ps()
+                    except Exception as e2:
+                        bt = None
+                        if not _bt_warned:
+                            print("bluetooth error:", e2)
+                            _bt_warned = True
                 if fired or n % 3 == 1 or prev_usb is None:
                     usb = _win_usb()
             elif OS == "Darwin" and (n % 2 == 1 or prev_usb is None):
@@ -1489,7 +1580,7 @@ class WallpaperPicker(QWidget):
     def __init__(self, engine):
         super().__init__()
         self.engine, self.items_by_key, self._todo = engine, {}, []
-        self.setWindowTitle("Dynamic Island — Επιλογή wallpaper")
+        self.setWindowTitle("Nesos — Επιλογή wallpaper")
         self.resize(760, 620)
         self.setStyleSheet(self.CSS)
         lay = QVBoxLayout(self)
@@ -1762,7 +1853,7 @@ class SettingsWindow(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Dynamic Island — Ρυθμίσεις")
+        self.setWindowTitle("Nesos — Ρυθμίσεις")
         self.resize(620, 800)
         self.setStyleSheet(self.CSS)
         self.fields, self.status, self.buttons = {}, {}, {}
@@ -2849,6 +2940,29 @@ class Island(QWidget):
         if self._details_open():
             self._render_system()
 
+    def _bat_estimate(self, pct, plugged):
+        """Εκτίμηση υπόλοιπου χρόνου (δευτερόλεπτα) από τον ρυθμό αλλαγής του ποσοστού, όταν το σύστημα δεν τον δίνει.
+        Αποφόρτιση → ώρα μέχρι 0%, φόρτιση → ώρα μέχρι 100%."""
+        now = time.time()
+        hist = getattr(self, "_bat_hist", None)
+        if hist is None or hist["plugged"] != plugged:
+            hist = self._bat_hist = {"plugged": plugged, "pts": deque(maxlen=120)}
+        pts = hist["pts"]
+        if not pts or pts[-1][1] != pct:
+            pts.append((now, pct))
+        if len(pts) < 2:
+            return None
+        t0, p0 = pts[0]
+        dt, dp = now - t0, pct - p0
+        if dt < 180 or dp == 0:
+            return None
+        rate = dp / dt                                  # % ανά δευτερόλεπτο
+        remaining = (100 - pct) if plugged else pct
+        if (plugged and rate <= 0) or (not plugged and rate >= 0):
+            return None
+        secs = int(remaining / abs(rate))
+        return secs if 0 < secs < 48 * 3600 else None
+
     def _poll_battery(self):
         try:
             b = psutil.sensors_battery()
@@ -2880,7 +2994,10 @@ class Island(QWidget):
             self.push("🔋", "Πλήρης φόρτιση", "100%", 3000)
         if pct < 95 or not plugged:
             st["full"] = False
-        new = (pct, plugged, b.secsleft)
+        secs = b.secsleft if (b.secsleft and b.secsleft > 0 and not plugged) else None
+        if secs is None:
+            secs = self._bat_estimate(pct, plugged)
+        new = (pct, plugged, secs)
         changed, self.bat = (new != self.bat), new
         if changed:
             if self._details_open():
@@ -3132,7 +3249,7 @@ class Island(QWidget):
         while hist and hist[0]["role"] != "user":
             hist = hist[1:]
         now = datetime.now()
-        system = ("Είσαι ο βοηθός ενός Dynamic Island στην επιφάνεια εργασίας. Απάντα σύντομα (έως ~120 λέξεις), "
+        system = ("Είσαι ο βοηθός ενός Nesos στην επιφάνεια εργασίας. Απάντα σύντομα (έως ~120 λέξεις), "
                   "στη γλώσσα του χρήστη (συνήθως ελληνικά), με απλό markdown. "
                   f"Τώρα: {DAYS[now.weekday()]} {now:%d/%m/%Y %H:%M}.")
 
@@ -3290,22 +3407,32 @@ class Island(QWidget):
     # ---- Σύστημα / ειδοποιήσεις (Αρχική)
     def _render_system(self):
         parts = []
-        if self.bat:
+        if self.bat:                                    # μόνο σε φορητά· στα desktop δεν υπάρχει γραμμή μπαταρίας
             pct, plugged, secs = self.bat
             icon = "⚡" if plugged else ("🪫" if pct <= 20 else "🔋")
             s_ = f"{icon}&nbsp; <b>{pct}%</b> · " + ("φορτίζει" if plugged else "σε μπαταρία")
-            if not plugged and secs and secs > 0:
-                s_ += f" · ~{secs // 3600}:{secs % 3600 // 60:02d} απομένουν"
+            if pct >= 100 and plugged:
+                s_ = f"🔋&nbsp; <b>100%</b> · πλήρως φορτισμένη"
+            elif secs:
+                h, m = secs // 3600, secs % 3600 // 60
+                t = (f"{h} ώρ {m:02d} λ" if h else f"{m} λ")
+                s_ += f" · ~{t} " + ("μέχρι πλήρη φόρτιση" if plugged else "απομένουν")
+            else:
+                s_ += " · υπολογισμός χρόνου…"
             parts.append(s_)
+        kind, _, nm = (self.wifi or "").partition(":")
+        if kind == "eth":
+            parts.append("🔌&nbsp; Ethernet: <b>συνδεδεμένο</b>")
+        elif kind == "wifi":
+            parts.append(f"📶&nbsp; Wi-Fi: <b>{html.escape(nm)}</b>")
         else:
-            parts.append("🔌&nbsp; Χωρίς μπαταρία (desktop)")
-        parts.append(f"📶&nbsp; Wi-Fi: <b>{html.escape(self.wifi)}</b>" if self.wifi else "📵&nbsp; Χωρίς Wi-Fi")
+            parts.append("📵&nbsp; Χωρίς δίκτυο")
         for name, pct in list(self.btbat.items())[:3]:
             parts.append(f"🎧&nbsp; {html.escape(short(name, 24))}: <b>{pct}%</b>")
         if self.priv.get("mic") or self.priv.get("cam"):
-            apps = ", ".join(self.priv.get("mic", []) + self.priv.get("cam", []))
+            what = " και ".join(x for x, k in (("μικρόφωνο", "mic"), ("κάμερα", "cam")) if self.priv.get(k))
             icons = ("🎙️" if self.priv.get("mic") else "") + ("📷" if self.priv.get("cam") else "")
-            parts.append(f"{icons}&nbsp; σε χρήση: {html.escape(short(apps, 30))}")
+            parts.append(f"{icons}&nbsp; Σε χρήση: {what}")
         if self.mb_temp is not None and self.mb.connected:
             parts.append(f"🔌&nbsp; micro:bit: <b>{self.mb_temp}°C</b>")
         self.sys_label.setText("<br>".join(parts))
@@ -3542,7 +3669,9 @@ class Island(QWidget):
                 w.restyle()
             except RuntimeError:
                 pass
-        f = self.font()
+        f = QFont(self.font())
+        if f.pointSize() <= 0:                  # γραμματοσειρά με pixel size → απόφυγε το «Point size <= 0»
+            f.setPointSize(10)
         f.setFamilies(list(CUR.font) if CUR.font else [QFont().defaultFamily()])
         self.setFont(f)                         # κάθε θέμα έχει δική του γραμματοσειρά
         self.fx.reset(CUR.fx)
@@ -3623,7 +3752,7 @@ class Island(QWidget):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(self._tray_icon(), self)
-        self.tray.setToolTip("Dynamic Island")
+        self.tray.setToolTip("Nesos")
         menu = QMenu()
         menu.addAction("👁 Εμφάνιση / απόκρυψη", self._toggle_visible)
         menu.addAction("⚙️ Ρυθμίσεις…", self._open_settings_window)
@@ -3767,7 +3896,16 @@ class Island(QWidget):
         menu.exec(e.globalPos())
 
 
+def _qt_filter(mode, ctx, msg):
+    # αβλαβή μηνύματα της Qt (προφίλ χρώματος οθόνης, pixel-size γραμματοσειρές) — δεν χρειάζεται να εμφανίζονται
+    if "icc" in msg.lower() or "Point size <= 0" in msg:
+        return
+    print(msg)
+
+
 def main():
+    from PySide6.QtCore import qInstallMessageHandler
+    qInstallMessageHandler(_qt_filter)
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)        # το island μένει ζωντανό και όταν κλείνει το παράθυρο ρυθμίσεων / κρύβεται
     island = Island()

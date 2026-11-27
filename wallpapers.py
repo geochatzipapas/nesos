@@ -1,5 +1,5 @@
 """
-wallpapers.py — βιβλιοθήκη wallpaper για το Dynamic Island (χωρίς Qt).
+wallpapers.py — βιβλιοθήκη wallpaper για το Nesos (χωρίς Qt).
 
 Πηγές:
   • φάκελος εικόνων  <Εικόνες>/wallpaper  (jpg, png, bmp) — Windows και macOS
