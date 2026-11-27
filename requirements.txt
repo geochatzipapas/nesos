@@ -1,0 +1,12 @@
+PySide6>=6.5
+psutil>=5.9
+# Windows: μουσική του συστήματος + Bluetooth. Έχει έτοιμα πακέτα μόνο έως Python 3.12·
+# σε νεότερη Python το pip το παραλείπει (αντί να ζητά Visual Studio) και η εφαρμογή δουλεύει χωρίς αυτό.
+winsdk; sys_platform == "win32" and python_version < "3.13"
+# Windows: ένταση ήχου + πραγματικός equalizer (χωρίς αυτό ο equalizer κινείται «ψεύτικα» και δεν υπάρχει μπάρα έντασης)
+pycaw; sys_platform == "win32"
+# Windows: βάση ζωνών ώρας για το παγκόσμιο ρολόι
+tzdata; sys_platform == "win32"
+pyobjc-framework-Quartz; sys_platform == "darwin"
+# micro:bit μέσω USB (προαιρετικό)
+pyserial>=3.5

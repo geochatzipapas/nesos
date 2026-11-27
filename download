@@ -1,0 +1,18 @@
+# --- ΜΥΣΤΙΚΑ: ποτέ στο GitHub ---
+dynamic_island.env
+.dynamic_island.env
+*.env
+!*.env.example
+.dynamic_island_tokens.json
+.dynamic_island_cache.json
+.dynamic_island.json
+.dynamic_island_notes.txt
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
